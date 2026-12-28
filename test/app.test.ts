@@ -24,7 +24,6 @@ function setup() {
     duration_seconds: null, rpe: null, set_type: 'normal',
   }));
   const writes: any[] = [];
-  let saved: Routine | null = null;
   const hevy: Hevy = {
     routines: async () => [routine],
     routine: async () => structuredClone(routine),
@@ -33,7 +32,7 @@ function setup() {
     updateRoutine: async (_id, body) => void writes.push(body),
     createRoutine: async (body) => void writes.push(body),
   };
-  const app = createApp(hevy, { save: async (r) => void (saved = r), load: async () => saved }, () => NOW);
+  const app = createApp(hevy, () => NOW);
   const get = async () => (await app(new Request('http://x/routines/r1'))).text();
   const post = (path: string, fields: [string, string][]) =>
     app(new Request(`http://x${path}`, { method: 'POST', body: new URLSearchParams(fields) }));
@@ -61,9 +60,14 @@ test('approving changes only ticked working sets and keeps everything else', asy
   assert.equal(fly.notes, 'keep me');
   assert.ok(!('notes' in writes[0].routine));
 
-  const undone = await post('/routines/r1/undo', [['csrf', hidden(page, 'csrf')]]);
+  assert.equal((await post('/routines/r1/undo', [['csrf', hidden(page, 'csrf')], ['previous', '{"title":1}']])).status, 400);
+  assert.equal(writes.length, 1);
+  const unescape = (text: string) => text.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+  const previous = unescape(hidden(await response.text(), 'previous'));
+  const undone = await post('/routines/r1/undo', [['csrf', hidden(page, 'csrf')], ['previous', previous]]);
   assert.equal(undone.status, 200);
   assert.equal(writes[1].routine.exercises[0].sets[1].weight_kg, 40);
+  assert.deepEqual([writes[1].routine.title, writes[1].routine.exercises[0].notes], ['Push <b>', 'keep me']);
 });
 
 test('refuses a bad token or a routine that changed since review', async () => {
@@ -81,10 +85,9 @@ test('a low wearable day holds increases, can be overridden, and a failing sourc
   // Two recent sessions: enough evidence to go up on a full day.
   const once = await hevy.history('a');
   hevy.history = async () => [...once, ...once.map((h) => ({ ...h, workout_id: 'earlier', workout_start_time: '2027-01-04T12:00:00Z' }))];
-  const backups = { save: async () => {}, load: async () => null };
   const low = { label: 'Ring', read: async () => ({ day: '2027-01-10', level: 'minimum' as const, summary: 'readiness 40' }) };
   const broken = { label: 'Strap', read: async () => { throw new Error('down'); } };
-  const app = createApp(hevy, backups, () => NOW, [low, broken]);
+  const app = createApp(hevy, () => NOW, [low, broken]);
   const page = async () => (await app(new Request('http://x/routines/r1'))).text();
 
   const shown = await page();
@@ -138,7 +141,7 @@ test("today's version never saves a weight far above what was last lifted, ticke
 
 test('switches to pounds and only ever returns to its own pages', async () => {
   const { hevy, writes } = setup();
-  const app = createApp(hevy, { save: async () => {}, load: async () => null }, () => NOW);
+  const app = createApp(hevy, () => NOW);
   const get = (path: string, cookie = '') => app(new Request(`http://x${path}`, { headers: { cookie } }));
   const change = await get('/unit?to=lb&back=/routines/r1');
   assert.equal(change.headers.get('location'), '/routines/r1');

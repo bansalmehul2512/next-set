@@ -65,16 +65,16 @@ export const landing = () =>
 <p><a class="button" href="/login">Connect Hevy</a></p>
 <p class="muted">Reads your workouts, routines and exercises. Changes a routine only when you press a button. You need to be 16 or older. <a href="/privacy">Privacy</a></p>`);
 
-export const privacy = ({ contact, hosting, encrypted, days }: { contact?: string; hosting?: string; encrypted: boolean; days: number }) =>
+export const privacy = ({ contact, hosting, days }: { contact?: string; hosting?: string; days: number }) =>
   page('Privacy', `<p><a href="/">← Home</a></p><h1>Privacy</h1>
 <ul>
 <li><strong>Read from Hevy:</strong> your username, routines, exercise details and the sets you have logged. They are used to make your suggestions and are not saved.</li>
-<li><strong>Saved:</strong> your Hevy sign-in tokens, and the previous version of any routine you update so you can undo it.${encrypted ? ' Both are encrypted.' : ''}</li>
-${hosting ? `<li><strong>Stored with:</strong> ${escape(hosting)}. Nobody else receives your data.</li>` : ''}
+<li><strong>Kept:</strong> only your Hevy sign-in, encrypted in a cookie in your own browser for up to ${days} days. The server holds it in memory while you use Next Set and has no database.</li>
+${hosting ? `<li><strong>Runs on:</strong> ${escape(hosting)}. Nobody else receives your data. Error logs can include routine or exercise IDs, never your sign-in or workouts.</li>` : ''}
 <li><strong>Written to Hevy:</strong> only when you press a button.</li>
 <li><strong>Cookies:</strong> one to keep you signed in, one used during sign-in and one that remembers kg or lb. No tracking or analytics.</li>
 <li><strong>Not done:</strong> your data is not sold, shared, combined with other people's, or used to train or prompt any AI model.</li>
-<li><strong>Deleting:</strong> press Disconnect on the home page to delete everything Next Set holds about you. It is also deleted after ${days} days without use. Disconnecting inside Hevy stops access at once.</li>
+<li><strong>Deleting:</strong> press Disconnect on the home page to delete your sign-in, on each device you connected. Removing Next Set in your Hevy settings ends its access everywhere at once.</li>
 </ul>
 ${contact ? `<p>Questions or requests: ${escape(contact)}</p>` : ''}`);
 
@@ -222,7 +222,7 @@ ${overallRecord(records)}
 <form method="post" action="${base}/apply">
 <input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="fingerprint" value="${escape(fingerprint)}">
 <div class="card">${rows.join('')}</div>
-${any ? `<div class="save"><button>Update routine in Hevy</button><small>Also adds a note like "Aim: 6 reps", because Hevy shows only the rep range. You can undo it.</small></div>` : '<p>Nothing to change: this routine already matches the suggestions.</p>'}
+${any ? `<div class="save"><button>Update routine in Hevy</button><small>Also adds a note like "Aim: 6 reps", because Hevy shows only the rep range. You can undo it on the next page.</small></div>` : '<p>Nothing to change: this routine already matches the suggestions.</p>'}
 </form>`);
 }
 

@@ -19,7 +19,7 @@ npm start              # http://localhost:4180
 
 Create an app at [developers.hevy.com/apps](https://developers.hevy.com/apps) with the scopes `read-workout`, `modify-routine` and `read-exercise` and the redirect URI `http://localhost:4180/callback/hevy`. Put its ID and secret in `.env` as `HEVY_CLIENT_ID` and `HEVY_CLIENT_SECRET`, restart, and open `http://localhost:4180`.
 
-Each person gets their own folder under `data/users/`. **Disconnect** deletes it. Set `HEVY_OWNER` to your Hevy username so your wearable readings are shown to you only.
+Each person sees only their own account. **Disconnect** deletes their sign-in. Set `HEVY_OWNER` to your Hevy username so your wearable readings are shown to you only.
 
 ## The rules
 
@@ -84,7 +84,7 @@ Apple has no web API for Health data, so Next Set reads files from a folder:
 
 ## Data
 
-`data/` holds the previous version of each routine you update (for undo) and any wearable sign-in tokens. It is not committed to git.
+There is no database. Each person's Hevy sign-in is encrypted and kept in a cookie in their own browser; the server holds it in memory while they use it. After an update, the page itself carries the earlier version of the routine, so **Undo** works until that page is closed. `data/` holds wearable sign-in tokens only and is not committed to git.
 
 ## Not built yet
 
@@ -92,19 +92,8 @@ Wearable sign-in from the web page, running after each workout (webhook).
 
 ## Putting it online
 
-`Dockerfile` and `fly.toml` run it on [Fly.io](https://fly.io) as one small always-on machine with a 1 GB disk. With `PUBLIC_URL` set, the server refuses to start unless Hevy sign-in, `DATA_KEY`, `CONTACT` and `HOSTING` are set too, so it can never run open with your own API key.
+`render.yaml` runs it on [Render](https://render.com)'s free plan. In Render choose New, then Blueprint, pick this repository, and fill in `HEVY_CLIENT_ID`, `HEVY_CLIENT_SECRET` and `CONTACT` (how people can reach you, shown on the privacy page). Then add `https://<your address>/callback/hevy` to the app's redirect URIs at developers.hevy.com.
 
-- Sign-ins and saved routine versions are encrypted on disk with `DATA_KEY`. Losing the key signs everyone out.
-- Accounts unused for 30 days are deleted.
-- Keep it to one machine (`--ha=false`): each machine has its own disk.
-- Add `https://<your address>/callback/hevy` to the app's redirect URIs at developers.hevy.com.
-
-```bash
-fly apps create next-set
-fly volumes create data --region fra --size 1 --yes
-grep -E '^HEVY_CLIENT_(ID|SECRET)=' .env | fly secrets import --stage
-echo "DATA_KEY=$(openssl rand -hex 32)" | fly secrets import --stage
-fly secrets set --stage CONTACT="how people can reach you"
-fly deploy --ha=false
-```
-
+- The free plan sleeps after 15 minutes without visitors. The next visit takes about a minute, and people stay signed in.
+- The server refuses to start in public unless Hevy sign-in, `CONTACT` and `HOSTING` are set, so it can never run open with your own API key.
+- Rotating the Hevy client secret signs everyone out.

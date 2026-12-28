@@ -2,7 +2,7 @@
 // Nothing a visitor sends may stop the server, so every failure ends in a response.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
-const MAX_BODY = 10_000;
+const MAX_BODY = 200_000; // undo sends a whole routine back
 
 export function httpServer(app: (request: Request) => Promise<Response>, origins: string[]) {
   const allowed = new Map(origins.map((origin) => [new URL(origin).host, origin]));

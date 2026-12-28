@@ -1,0 +1,19 @@
+# Free plan: sleeps after 15 minutes without visitors and keeps no files.
+services:
+  - type: web
+    name: next-set
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm test
+    startCommand: node src/server.ts
+    healthCheckPath: /health
+    envVars:
+      - key: HOSTING
+        value: Render, in Frankfurt, Germany
+      - key: CONTACT
+        sync: false
+      - key: HEVY_CLIENT_ID
+        sync: false
+      - key: HEVY_CLIENT_SECRET
+        sync: false

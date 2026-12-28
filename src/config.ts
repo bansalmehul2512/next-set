@@ -1,12 +1,12 @@
 // Which connectors are switched on, from environment variables.
 import { existsSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import type { HevyCredentials } from './accounts.ts';
 import { appleSource } from './apple.ts';
 import type { Credentials } from './oauth.ts';
 import { ouraSource, whoopSource, type Source } from './recovery.ts';
 
-export const dataDir = process.env.DATA_DIR ? pathToFileURL(`${process.env.DATA_DIR}/`) : new URL('../data/', import.meta.url);
+export const dataDir = new URL('../data/', import.meta.url);
 
 export function credentials(name: 'whoop' | 'oura', env = process.env): Credentials | null {
   const prefix = name.toUpperCase();
@@ -30,11 +30,12 @@ export function sources(env = process.env): Source[] {
 
 /** On the internet. Refuses to start half configured, because that would expose someone's data. */
 export function publicSettings(env = process.env): { origin: string } | null {
-  if (!env.PUBLIC_URL) return null;
-  const url = new URL(env.PUBLIC_URL);
+  const address = env.PUBLIC_URL || env.RENDER_EXTERNAL_URL; // Render sets the second one itself
+  if (!address) return null;
+  const url = new URL(address);
   if (url.protocol !== 'https:') throw new Error('PUBLIC_URL must start with https://');
   // With an API key instead of sign-in, every visitor would be using the owner's account.
-  const missing = ['HEVY_CLIENT_ID', 'HEVY_CLIENT_SECRET', 'DATA_KEY', 'CONTACT', 'HOSTING'].filter((name) => !env[name]);
+  const missing = ['HEVY_CLIENT_ID', 'HEVY_CLIENT_SECRET', 'CONTACT', 'HOSTING'].filter((name) => !env[name]);
   if (missing.length) throw new Error(`A public server also needs: ${missing.join(', ')}`);
   return { origin: url.origin };
 }

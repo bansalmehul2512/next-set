@@ -7,12 +7,7 @@ import type { Level, Source } from './recovery.ts';
 import { TODAY, buildToday, buildUpdate, mainLifts } from './routine.ts';
 import type { ExerciseTemplate, HistorySet, Routine } from './types.ts';
 import type { Unit } from './units.ts';
-import { notice, routineList, sessionPage, updatePage, type Day, type Status } from './views.ts';
-
-export interface Backups {
-  save(routine: Routine): Promise<void>;
-  load(routineId: string): Promise<Routine | null>;
-}
+import { escape, notice, routineList, sessionPage, updatePage, type Day, type Status } from './views.ts';
 
 export const respond = (body: string, status = 200) =>
   new Response(body, {
@@ -25,9 +20,18 @@ export const respond = (body: string, status = 200) =>
     },
   });
 
+/** The page shown after an update carries the routine as it was, so nothing has to be saved here. */
+function earlierVersion(value: FormDataEntryValue | null): Routine | null {
+  try {
+    const routine = JSON.parse(String(value));
+    return typeof routine?.title === 'string' && Array.isArray(routine.exercises) ? routine : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createApp(
   hevy: Hevy,
-  backups: Backups,
   now: () => Date = () => new Date(),
   sources: Source[] = [],
   session: { csrf?: string; username?: string } = {},
@@ -138,8 +142,8 @@ export function createApp(
     if (form.get('csrf') !== csrf) return respond(notice('Page expired', 'Reload the routine and try again.'), 403);
 
     if (action === '/undo') {
-      const previous = await backups.load(routineId);
-      if (!previous) return respond(notice('Nothing to undo', 'No earlier version was saved.'), 404);
+      const previous = earlierVersion(form.get('previous'));
+      if (!previous) return respond(notice('Nothing to undo', 'The earlier version is missing from this page.'), 400);
       await hevy.updateRoutine(routineId, buildUpdate(previous, new Map()));
       return respond(notice('Restored', `${previous.title} is back to how it was before your last update.`));
     }
@@ -165,9 +169,8 @@ export function createApp(
     ) as Map<number, Target>;
     if (!changes.size) return respond(notice('Nothing selected', 'No exercises were ticked, so nothing changed.'));
 
-    await backups.save(routine);
     await hevy.updateRoutine(routineId, buildUpdate(routine, changes));
-    const undo = `<form method="post" action="/routines/${routineId}/undo"><input type="hidden" name="csrf" value="${csrf}"><p><button>Undo</button></p></form>`;
+    const undo = `<form method="post" action="/routines/${routineId}/undo"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="previous" value="${escape(JSON.stringify(routine))}"><p><button>Undo</button></p><p class="muted">Undo works from this page only, so keep it open until you have checked.</p></form>`;
     return respond(notice('Updated', `${changes.size} exercise${changes.size === 1 ? '' : 's'} updated in ${routine.title}. Open Hevy to check.`, undo));
   }
 

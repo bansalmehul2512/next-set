@@ -1,7 +1,7 @@
 # Free plan: sleeps after 15 minutes without visitors and keeps no files.
 services:
   - type: web
-    name: next-set
+    name: next-set-app
     runtime: node
     plan: free
     region: frankfurt

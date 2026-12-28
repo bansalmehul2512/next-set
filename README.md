@@ -1,5 +1,7 @@
 # Next Set
 
+**Try it: [next-set-app.onrender.com](https://next-set-app.onrender.com)** with your own Hevy account ([privacy](https://next-set-app.onrender.com/privacy)). It runs on a free server, so the first load can take about a minute.
+
 Suggests your next weights and reps in [Hevy](https://www.hevyapp.com), shows the sets each suggestion comes from and what they cannot tell, and changes a routine only when you approve.
 
 Independent project, not made or endorsed by Hevy. Not medical advice.

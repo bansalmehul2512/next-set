@@ -29,6 +29,7 @@ function setup() {
     routine: async () => structuredClone(routine),
     template: async (id) => ({ id, title: id, type: 'weight_reps' }),
     history: async () => history,
+    lifts: async () => ['2027-01-08T12:00:00Z'],
     updateRoutine: async (_id, body) => void writes.push(body),
     createRoutine: async (body) => void writes.push(body),
   };

@@ -1,5 +1,6 @@
 // Request handling, independent of where it is hosted.
 import { createHash, randomBytes } from 'node:crypto';
+import { easeSession, findRamp, readChoice, type EaseChoice, type Ramp } from './ease.ts';
 import { propose, type Feel, type Target } from './engine.ts';
 import type { Hevy } from './hevy.ts';
 import { trackRecord } from './record.ts';
@@ -67,8 +68,18 @@ export function createApp(
     return { level: levels.includes('minimum') ? 'minimum' : levels.includes('lighter') ? 'lighter' : 'full', readings };
   }
 
-  async function analyse(routineId: string, unit: Unit) {
-    const routine = await hevy.routine(routineId);
+  /** A problem finding the break only costs the easing-in option, never the page. */
+  async function currentRamp(choice: EaseChoice | null): Promise<Ramp | null> {
+    try {
+      return findRamp(await hevy.lifts(), choice, now());
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
+
+  async function analyse(routineId: string, unit: Unit, choice: EaseChoice | null) {
+    const [routine, ramp] = await Promise.all([hevy.routine(routineId), currentRamp(choice)]);
     const { exercises } = routine;
     const used: ExerciseTemplate[] = [];
     const histories: HistorySet[][] = [];
@@ -97,18 +108,33 @@ export function createApp(
       const kept = level === 'minimum' ? [...mainLifts(used)].sort((x, y) => x - y) : exercises.map((_, i) => i);
       return { level, advice, kept, routine: buildToday(routine, level, targets, used) };
     };
-    const days = { full: day('full'), lighter: day('lighter'), minimum: day('minimum') };
+    const ease: Day | undefined = ramp ? { level: 'ease', kept: exercises.map((_, i) => i), ...easeSession(routine, used, histories, ramp, at, unit) } : undefined;
+    const days = { ease, full: day('full'), lighter: day('lighter'), minimum: day('minimum') };
     // Changes if the routine or any suggestion changes between viewing and approving.
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([routine.updated_at, proposals.map((p) => [p.current, p.proposed]), days.full.routine, days.lighter.routine, days.minimum.routine]))
+      .update(JSON.stringify([routine.updated_at, proposals.map((p) => [p.current, p.proposed]), days.full.routine, days.lighter.routine, days.minimum.routine, ease?.routine]))
       .digest('hex');
-    return { routine, proposals, records, days, unit, fingerprint };
+    return { routine, proposals, records, days, ramp, unit, fingerprint };
   }
 
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // Hevy shares a person's unit only with an extra profile permission, so it is a switch kept in a cookie instead.
-    const unit: Unit = /(?:^|; )ns_unit=lb(?:;|$)/.test(request.headers.get('cookie') ?? '') ? 'lb' : 'kg';
+    const cookies = request.headers.get('cookie') ?? '';
+    const unit: Unit = /(?:^|; )ns_unit=lb(?:;|$)/.test(cookies) ? 'lb' : 'kg';
+    const choice = readChoice(cookies.match(/(?:^|; )ns_ease=([^;]*)/)?.[1] ?? '');
+    if (request.method === 'GET' && url.pathname === '/ease') {
+      const back = url.searchParams.get('back') ?? '';
+      const picked = readChoice(`${url.searchParams.get('length')}.${url.searchParams.get('from')}`);
+      if (!picked || picked.from > now().getTime()) return respond(notice('Not found', 'There is nothing at this address.'), 404);
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: /^\/routines\/[\w-]+$/.test(back) ? back : '/',
+          'set-cookie': `ns_ease=${picked.length}.${picked.from}; Path=/; HttpOnly; SameSite=Lax; Max-Age=5184000`,
+        },
+      });
+    }
     if (request.method === 'GET' && url.pathname === '/unit') {
       const back = url.searchParams.get('back') ?? '';
       const to = url.searchParams.get('to') === 'lb' ? 'lb' : 'kg';
@@ -130,11 +156,13 @@ export function createApp(
     const [, routineId, action] = match;
 
     if (request.method === 'GET' && !action) {
-      const [start, analysis] = await Promise.all([startingLevel(), analyse(routineId, unit)]);
-      return respond(sessionPage({ ...analysis, ...start, csrf }));
+      const [start, analysis] = await Promise.all([startingLevel(), analyse(routineId, unit, choice)]);
+      // Easing in is where the day starts after a break, unless a wearable asks for even less.
+      const level = analysis.ramp && start.level !== 'minimum' ? 'ease' : start.level;
+      return respond(sessionPage({ ...analysis, ...start, level, csrf, now: now().getTime() }));
     }
     if (request.method === 'GET' && action === '/update') {
-      return respond(updatePage({ ...(await analyse(routineId, unit)), csrf }));
+      return respond(updatePage({ ...(await analyse(routineId, unit, choice)), csrf }));
     }
     if (request.method !== 'POST' || !action || action === '/update') return respond(notice('Not allowed', 'That method is not supported here.'), 405);
 
@@ -148,14 +176,15 @@ export function createApp(
       return respond(notice('Restored', `${previous.title} is back to how it was before your last update.`));
     }
 
-    const { routine, proposals, days, fingerprint } = await analyse(routineId, unit);
+    const { routine, proposals, days, fingerprint } = await analyse(routineId, unit, choice);
     if (form.get('fingerprint') !== fingerprint) {
       return respond(notice('Something changed', 'Your routine or training log changed since you opened this page. Nothing was updated; review it again.'), 409);
     }
     if (action === '/today') {
       const level = String(form.get('today'));
-      if (level !== 'full' && level !== 'lighter' && level !== 'minimum') return respond(notice('Pick a day', 'Choose Full, Lighter or Minimum first.'), 400);
-      const today = days[level].routine;
+      const day = level === 'full' || level === 'lighter' || level === 'minimum' || level === 'ease' ? days[level] : undefined;
+      if (!day) return respond(notice('Pick a day', 'Choose how much to do today first.'), 400);
+      const today = day.routine;
       const existing = (await hevy.routines()).find((r) => r.title.startsWith(TODAY));
       if (existing) await hevy.updateRoutine(existing.id, { routine: today });
       else await hevy.createRoutine({ routine: { ...today, folder_id: null } });

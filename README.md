@@ -70,6 +70,25 @@ You can pick the day yourself. A wearable only sets the starting choice:
 | Oura | Readiness 70+ / 60-69 / below 60 (our thresholds) | Fill in `OURA_*` in `.env`, then `npm run connect -- oura` |
 | Apple Watch | 0 / 1 / 2+ of HRV, resting heart rate and sleep clearly worse than your last 28 days (our rule) | Set `APPLE_HEALTH_DIR` to a folder of files |
 
+### Easing back in
+
+After 22 or more days without lifting, a fourth choice appears and is where the page starts: the next 3 workouts are lighter and step back up to normal. **Been ill or away?** starts the same thing by hand after a shorter break. Pick 2, 3 or 4 workouts, or **Train as usual** to stop.
+
+| Workout (of 3) | Weight | Working sets |
+|---|---|---|
+| 1 | 80% of what you used before the break | 50%, rounded up |
+| 2 | 87% | 67% |
+| 3 | 93% | 83% |
+
+- After more than 60 days it starts at 70%. The percentages are our rule of thumb, not worked out from your log.
+- Drop sets are left out. Exercises with no weight, assisted exercises and ones you have never logged only get fewer sets.
+- It counts workouts, not days, and runs do not count. The break and the workouts since come from your Hevy log, so nothing is stored on the server. A choice you make is kept in a cookie.
+- Easing-in workouts are recognised by their title (`... · easing in 1 of 3`) and never read as getting weaker: afterwards the suggestions go by your last normal workout. Renaming the workout in Hevy makes it count as a normal one.
+
+The idea comes from a [GymMane feature request](https://github.com/InlitX/GymMane/issues/636). No GymMane code is used.
+
+### Wearable readings
+
 Only today's or yesterday's reading counts. Wearable readings stay in memory for up to 10 minutes and are not written to disk; sign-in tokens are kept in a local file.
 
 ### Apple Watch files

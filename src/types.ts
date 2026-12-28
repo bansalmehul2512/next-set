@@ -44,6 +44,7 @@ export interface ExerciseTemplate {
 /** One logged set, as returned by GET /v1/exercise_history/{templateId}. */
 export interface HistorySet {
   workout_id: string;
+  workout_title?: string | null;
   workout_start_time: string;
   weight_kg: number | null;
   reps: number | null;

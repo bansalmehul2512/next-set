@@ -1,5 +1,6 @@
 // Every page. No scripts: day switching and expanding rows are plain HTML and CSS.
-import type { Proposal, Target } from './engine.ts';
+import { LENGTHS, percent, type Ramp } from './ease.ts';
+import { RECENT_DAYS, type Proposal, type Target } from './engine.ts';
 import { combine, type Tally, type TrackRecord } from './record.ts';
 import type { Level } from './recovery.ts';
 import type { buildToday } from './routine.ts';
@@ -21,13 +22,14 @@ small,.muted{color:var(--muted);font-size:.875rem}
 .bar a{padding:.5rem 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 1rem;margin:.75rem 0}
 .pad{padding:1rem}
-.days{border:0;margin:1rem 0 .5rem;padding:.25rem;background:var(--soft);border-radius:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:.25rem}
+.days{border:0;margin:1rem 0 .5rem;padding:.25rem;background:var(--soft);border-radius:12px;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.25rem}
+.ramp a,.on{display:inline-block;padding:.4rem .7rem} .ramp .stop{padding-left:0}
 .days label{position:relative;text-align:center;padding:.6rem 0;border-radius:9px;color:var(--muted);cursor:pointer}
 .days input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
 .days label:has(:checked){background:var(--card);color:var(--text);font-weight:600;box-shadow:0 0 0 1px var(--line)}
 label:has(:focus-visible),summary:focus-visible,a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .day{display:none}
-form:has(#full:checked) .full,form:has(#lighter:checked) .lighter,form:has(#minimum:checked) .minimum{display:block}
+form:has(#ease:checked) .ease,form:has(#full:checked) .full,form:has(#lighter:checked) .lighter,form:has(#minimum:checked) .minimum{display:block}
 @supports not selector(:has(*)){.day{display:block}}
 .row{border-top:1px solid var(--line)} .row:first-child{border-top:0}
 summary{list-style:none;cursor:pointer;padding:.8rem 0;border-radius:6px} summary::-webkit-details-marker{display:none}
@@ -72,7 +74,7 @@ export const privacy = ({ contact, hosting, days }: { contact?: string; hosting?
 <li><strong>Kept:</strong> only your Hevy sign-in, encrypted in a cookie in your own browser for up to ${days} days. The server holds it in memory while you use Next Set and has no database.</li>
 ${hosting ? `<li><strong>Runs on:</strong> ${escape(hosting)}. Nobody else receives your data. Error logs can include routine or exercise IDs, never your sign-in or workouts.</li>` : ''}
 <li><strong>Written to Hevy:</strong> only when you press a button.</li>
-<li><strong>Cookies:</strong> one to keep you signed in, one used during sign-in and one that remembers kg or lb. No tracking or analytics.</li>
+<li><strong>Cookies:</strong> one to keep you signed in, one used during sign-in, one that remembers kg or lb, and one that remembers when you chose to ease back in, for up to 60 days. No tracking or analytics.</li>
 <li><strong>Not done:</strong> your data is not sold, shared, combined with other people's, or used to train or prompt any AI model.</li>
 <li><strong>Deleting:</strong> press Disconnect on the home page to delete your sign-in, on each device you connected. Removing Next Set in your Hevy settings ends its access everywhere at once.</li>
 </ul>
@@ -111,12 +113,12 @@ function pastResult(p: Proposal, record: TrackRecord): string {
 }
 
 /** The panel behind each exercise: what happened, why this number, and what it cannot tell. */
-function why(p: Proposal, record: TrackRecord, unit: Unit, extra = ''): string {
+function why(p: Proposal, record: TrackRecord, unit: Unit, extra = '', when = 'Last time'): string {
   const sessions = p.evidence.map((s) => `${escape(s.date.slice(0, 10))}: ${s.sets
     .map((x) => escape(x.duration_seconds != null ? `${x.duration_seconds}s` : `${x.weight_kg != null ? `${showWeight(x.weight_kg, unit)} × ` : ''}${x.reps}`) + (x.rpe != null ? ` @${escape(x.rpe)}` : ''))
     .join(', ')}`);
   const past = [evidence(p), extra ? '' : pastResult(p, record)].filter(Boolean).join(' ');
-  return `<div class="why">${sessions.length ? `<p>Last time, ${sessions[0]}</p>` : ''}<p>${escape(p.reason)}${extra ? ` ${escape(extra)}` : ''}</p>${past ? `<p class="muted">${escape(past)}</p>` : ''}
+  return `<div class="why">${sessions.length ? `<p>${when}, ${sessions[0]}</p>` : ''}<p>${escape(p.reason)}${extra ? ` ${escape(extra)}` : ''}</p>${past ? `<p class="muted">${escape(past)}</p>` : ''}
 ${p.limits.length || sessions.length > 1 ? `<details><summary>What this cannot tell</summary>
 ${p.limits.length ? `<ul>${p.limits.map((l) => `<li>${escape(l)}</li>`).join('')}</ul>` : ''}${sessions.length > 1 ? `<p class="muted">Earlier: ${sessions.slice(1).join('<br>')}</p>` : ''}</details>` : ''}</div>`;
 }
@@ -130,12 +132,14 @@ export interface Status {
   summary: string;
 }
 
+export type Kind = Level | 'ease';
+
 /** One way to train this routine today. `kept` holds the positions of its exercises in the original. */
 export interface Day {
-  level: Level;
+  level: Kind;
   advice: Proposal[];
   kept: number[];
-  routine: ReturnType<typeof buildToday>;
+  routine: Pick<ReturnType<typeof buildToday>, 'title' | 'notes' | 'exercises'>;
 }
 
 interface Analysis {
@@ -147,8 +151,9 @@ interface Analysis {
   fingerprint: string;
 }
 
-const LEVEL = { full: 'Full', lighter: 'Lighter', minimum: 'Minimum' };
+const LEVEL = { ease: 'Ease in', full: 'Full', lighter: 'Lighter', minimum: 'Minimum' };
 const ABOUT = {
+  ease: 'Lighter weights, fewer sets, no drop sets.',
   full: 'Goes up only where your log supports it.',
   lighter: 'One set fewer each, no increases.',
   minimum: 'Main lifts only, no increases. Stop with about 3 reps in reserve.',
@@ -164,30 +169,43 @@ function dayList(day: Day, { routine, records, unit }: Analysis): string {
     // A raise resting on thin evidence is shown on the update page, but today repeats last time.
     const held = p.action === 'increase' && p.confidence === 'low';
     const extra = held ? `The evidence for going up is thin, so today repeats ${target(p.today, unit)}.` : '';
+    const label = held ? 'Repeat' : day.level !== 'ease' || p.action === 'no-data' ? LABEL[p.action] : p.action === 'reduce' ? 'Lighter' : 'Same target';
     const planned = farOff(p) ? `routine says ${showWeight(p.current.weight_kg!, unit)}` : 'why';
     return `<details class="row"><summary><span class="line"><b>${escape(routine.exercises[index].title)}</b><b class="n">${escape(goal || 'As planned')}</b></span>
-<span class="line muted"><span>${count(sets.length, 'set')} · ${held ? 'Repeat' : LABEL[p.action]}</span><span class="more">${planned}</span></span></summary>${why(p, records[index], unit, extra)}</details>`;
+<span class="line muted"><span>${count(sets.length, 'set')} · ${label}</span><span class="more">${planned}</span></span></summary>${why(p, records[index], unit, extra, day.level === 'ease' ? 'Before easing in' : undefined)}</details>`;
   });
   return `<section class="day ${day.level}" aria-label="${LEVEL[day.level]} session"><p class="muted">${count(rows.length, 'exercise')}, ${count(total, 'set')}. ${ABOUT[day.level]}</p>
 <div class="card">${rows.join('')}</div></section>`;
 }
 
-export function sessionPage(args: Analysis & { days: Record<Level, Day>; level: Level; readings: Status[] }) {
-  const { routine, proposals, unit, days, level, readings, csrf, fingerprint } = args;
+/** Says why the session is lighter and lets the person change the length or stop. */
+function rampCard(ramp: Ramp, back: string): string {
+  const link = (length: number, text: string) => `<a href="/ease?length=${length}&amp;from=${ramp.from}&amp;back=${back}">${text}</a>`;
+  const off = ramp.daysOff > RECENT_DAYS ? `You had ${ramp.daysOff} days without lifting. ` : '';
+  return `<div class="card pad ramp"><strong>Easing back in: workout ${ramp.step} of ${ramp.length}</strong>
+<p class="muted">${off}Today is about ${percent(ramp.weight)} of your earlier weights with fewer sets, then a little more each workout.</p>
+<div>Workouts: ${LENGTHS.filter((n) => n >= ramp.step).map((n) => (n === ramp.length ? `<strong class="on">${n}</strong>` : link(n, String(n)))).join('')}</div>
+<div>${link(0, 'Train as usual').replace('<a ', '<a class="stop" ')}</div></div>`;
+}
+
+export function sessionPage(args: Analysis & { days: Record<Level, Day> & { ease?: Day }; ramp: Ramp | null; level: Kind; readings: Status[]; now: number }) {
+  const { routine, proposals, unit, days, ramp, level, readings, csrf, fingerprint, now } = args;
   const base = `/routines/${encodeURIComponent(routine.id)}`;
   const compared = proposals.filter((p) => p.last && p.current.weight_kg).length;
   const off = proposals.filter(farOff).length;
   const status = off ? `${off} of ${count(compared, 'weight')} in this routine ${off === 1 ? 'is' : 'are'} out of date.`
     : compared ? 'Your routine matches what you last lifted.' : '';
-  const levels = ['full', 'lighter', 'minimum'] as const;
+  const shown = [days.ease, days.full, days.lighter, days.minimum].filter((d) => d != null);
   return page(routine.title, `<div class="bar"><a href="/">← Routines</a>${unitSwitch(unit, base)}</div>
 <h1>${escape(routine.title)}</h1>
 <p class="muted">${status} ${proposals.some((p) => p.changes) ? `<a href="${base}/update">Update my routine</a>` : ''}</p>
+${ramp ? rampCard(ramp, base) : ''}
 <form method="post" action="${base}/today">
 <input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="fingerprint" value="${escape(fingerprint)}">
-<div class="days" role="radiogroup" aria-label="How much today?">${levels.map((l) => `<label><input type="radio" name="today" id="${l}" value="${l}"${l === level ? ' checked' : ''}>${LEVEL[l]}</label>`).join('')}</div>
+<div class="days" role="radiogroup" aria-label="How much today?">${shown.map(({ level: l }) => `<label><input type="radio" name="today" id="${l}" value="${l}"${l === level ? ' checked' : ''}>${LEVEL[l]}</label>`).join('')}</div>
 ${readings.map((r) => `<p class="muted">${escape(r.source)}: ${escape(r.summary)}${r.level ? ` (${LEVEL[r.level].toLowerCase()} day)` : ''}</p>`).join('')}
-${levels.map((l) => dayList(days[l], args)).join('')}
+${shown.map((d) => dayList(d, args)).join('')}
+${ramp ? '' : `<p class="muted">Been ill or away? <a href="/ease?length=3&amp;from=${now}&amp;back=${base}">Ease back in</a></p>`}
 <div class="save"><button>Save today's session</button><small>Goes to Hevy as a separate routine. This one stays as it is.</small></div>
 </form>`);
 }

@@ -40,8 +40,8 @@ export interface Proposal {
 }
 
 const DEFAULT_RANGE: RepRange = { start: 8, end: 12 };
-const RECENT_DAYS = 21; // older than this: no increases
-const STALE_DAYS = 60; // older than this: come back lighter
+export const RECENT_DAYS = 21; // older than this: no increases
+export const STALE_DAYS = 60; // older than this: come back lighter
 const FAR_ABOVE = 4; // reps past the top of the range that mean one step is not enough
 const HARD_RPE = 9.5;
 const DAY = 86_400_000;
@@ -52,8 +52,13 @@ const LOADED = new Set(['weight_reps', 'bodyweight_weighted', 'bodyweight_assist
 const round = (n: number) => Math.round(n * 1e4) / 1e4;
 const e1rm = (w: number, reps: number) => w * (1 + reps / 30); // Epley
 
-/** Group working sets (no warm-ups or drop sets) into sessions, newest first. */
-export function toSessions(history: HistorySet[]): Session[] {
+/** Hevy names a logged workout after its routine, which marks the ones that were light on purpose. */
+export const isEased = (title?: string | null) => / · easing in \d of \d$/.test(title ?? '');
+
+/** Group working sets (no warm-ups or drop sets) into sessions, newest first. Easing-in workouts say nothing about strength. */
+export function toSessions(all: HistorySet[]): Session[] {
+  const usual = all.filter((s) => !isEased(s.workout_title));
+  const history = usual.length ? usual : all;
   const byWorkout = new Map<string, Session>();
   for (const set of history) {
     if (set.set_type !== 'normal' && set.set_type !== 'failure') continue;
@@ -98,7 +103,7 @@ export function stepWeight(weight: number, direction: 1 | -1, logged: number[], 
 }
 
 /** Round to the closest weight the person has logged, if one is close; else to 0.5 kg or 2.5 lb. */
-function snap(weight: number, logged: number[], unit: Unit): number {
+export function snap(weight: number, logged: number[], unit: Unit): number {
   const closest = [...logged].sort((a, b) => Math.abs(a - weight) - Math.abs(b - weight))[0];
   if (closest != null && Math.abs(closest - weight) <= Math.max(1.25, weight * 0.04)) return closest;
   return tidy(weight, unit);
@@ -122,7 +127,6 @@ export function propose(
   options: { feel?: Feel; now?: Date; unit?: Unit } = {},
 ): Proposal {
   const now = options.now ?? new Date();
-  const feel = options.feel ?? 'good';
   const unit = options.unit ?? 'kg';
   const show = (kg: number) => showWeight(kg, unit);
   const planned = exercise.sets.filter((s) => s.type === 'normal');
@@ -133,6 +137,10 @@ export function propose(
     duration_seconds: first?.duration_seconds ?? null,
   };
   const sessions = toSessions(history);
+  // Lighter workouts on the way back from a break are not counted, but they do end the break.
+  const eased = Math.max(0, ...history.filter((s) => isEased(s.workout_title)).map((s) => Date.parse(s.workout_start_time)));
+  const justEased = sessions.length > 0 && eased > Date.parse(sessions[0].date);
+  const feel = justEased ? 'rough' : (options.feel ?? 'good');
   const limits: string[] = [];
   const range = first?.rep_range ?? DEFAULT_RANGE;
   let last: Proposal['last'] = null;
@@ -167,15 +175,16 @@ export function propose(
   if (new Set(planned.map((s) => `${s.weight_kg}/${s.reps}/${s.duration_seconds}`)).size > 1) {
     limits.push('Your routine has different targets per set. Approving would make all working sets the same.');
   }
-  const age = Math.floor((now.getTime() - Date.parse(sessions[0].date)) / DAY);
+  const age = Math.floor((now.getTime() - (justEased ? eased : Date.parse(sessions[0].date))) / DAY);
   const recentCount = sessions.filter((s) => now.getTime() - Date.parse(s.date) <= 90 * DAY).length;
   if (age > RECENT_DAYS) limits.push(`You last logged this ${age} days ago, so it may not reflect what you can do now.`);
   const rpes = sessions[0].sets.map((s) => s.rpe).filter((r): r is number => r != null);
   if (!rpes.length) limits.push('No RPE logged, so there is no way to tell how close to failure those sets were.');
   const hard = rpes.some((r) => r >= HARD_RPE);
   const base: Confidence =
-    age <= 14 && recentCount >= 3 && rpes.length ? 'high' : age <= RECENT_DAYS && recentCount >= 2 ? 'medium' : 'low';
-  thin = age > RECENT_DAYS ? `last done ${age} days ago` : `only ${recentCount} session in 90 days`;
+    justEased ? 'low' : age <= 14 && recentCount >= 3 && rpes.length ? 'high' : age <= RECENT_DAYS && recentCount >= 2 ? 'medium' : 'low';
+  thin = age > RECENT_DAYS ? `last done ${age} days ago` : justEased ? 'you have just eased back in' : `only ${recentCount} session in 90 days`;
+  if (justEased) limits.push('Your easing-in workouts are not counted, so this goes by your last normal one.');
 
   if (template.type === 'duration') {
     const done = sessions[0].sets.map((s) => s.duration_seconds).filter((d): d is number => d != null);
@@ -258,7 +267,8 @@ export function propose(
 
   if (lowest >= range.end) {
     const blocked =
-      feel === 'rough' ? 'this is an easier day'
+      justEased ? 'you have just eased back in'
+      : feel === 'rough' ? 'this is an easier day'
       : hard ? `you logged RPE ${Math.max(...rpes)}`
       : age > RECENT_DAYS ? `it has been ${age} days`
       : sets.length < 2 ? 'one set is thin evidence'

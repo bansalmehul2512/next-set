@@ -10,6 +10,8 @@ export interface Hevy {
   routine(id: string): Promise<Routine>;
   template(id: string): Promise<ExerciseTemplate>;
   history(templateId: string): Promise<HistorySet[]>;
+  /** Start times of the latest workouts that include lifting, in no particular order. */
+  lifts(): Promise<string[]>;
   updateRoutine(id: string, body: unknown): Promise<void>;
   createRoutine(body: unknown): Promise<void>;
 }
@@ -50,6 +52,18 @@ export function hevyClient(auth: Auth, fetcher: typeof fetch = fetch): Hevy {
     routine: async (routineId) => (await call(`/routines/${id(routineId)}`)).routine,
     template: (templateId) => call(`/exercise_templates/${id(templateId)}`),
     history: async (templateId) => (await call(`/exercise_history/${id(templateId)}`)).exercise_history,
+    async lifts() {
+      const found: string[] = [];
+      // Runs and walks are logged as workouts too, so look a little further back when there are many.
+      for (let page = 1; page <= 3 && found.length < 5; page++) {
+        const data = await call(`/workouts?page=${page}&pageSize=10`);
+        for (const w of data.workouts) {
+          if (w.exercises.some((e: any) => e.sets.some((s: any) => s.reps != null))) found.push(w.start_time);
+        }
+        if (page >= data.page_count) break;
+      }
+      return found;
+    },
     updateRoutine: async (routineId, body) => {
       await call(`/routines/${id(routineId)}`, { method: 'PUT', body: JSON.stringify(body) });
     },
